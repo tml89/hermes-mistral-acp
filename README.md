@@ -7,6 +7,7 @@ A community model provider that uses the local Mistral Vibe CLI over Agent Clien
 > - **Thinking levels actually work.** Vibe 2.24.5 maps `low` to `reasoning_effort="none"`, which the Mistral API rejects with HTTP 400 ("not supported for this model"), and collapses `medium`/`high`/`max` to `"high"`. This fork maps them to the API's real values, so the levels differ: 818 / 1485 / 1856 reasoning characters for the same prompt at `low` / `medium` / `high`. `off` still reasons — the API has no off switch for these models.
 > - **The stall watchdog is configurable.** It was a hard 35 s, which killed real turns on reasoning models ("Mistral Vibe sent no completion progress for 35 seconds"). The default is now 120 s; override with `MISTRAL_ACP_IDLE_TIMEOUT` (seconds).
 > - **The model list comes from the account.** `discover_models()` and a background warm of `static_models` read Vibe's own session picker, so the picker shows what the account is actually offered instead of a hardcoded list. One process start (~2 s), no inference request.
+> - **Context window, output cap and cost come from models.dev.** `get_model_context_length()`, `get_max_tokens()` and `get_usage_cost()` look the model up under Mistral's catalogue key, so compaction sizes the turn correctly (1,048,576 for `mistral-large-4` instead of Hermes' 200k default), the output cap is the model's real one, and the cost display shows a list-price estimate instead of `unknown`. The estimate is not the subscription charge.
 >
 > Install with `hermes plugins install tml89/hermes-mistral-acp --enable`.
 

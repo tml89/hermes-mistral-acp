@@ -61,6 +61,30 @@ _native = _load_sibling('native_provider')
 _client = _native.client_class(VibeTransport, _STREAM, _load_sibling('live_stream'), _load_sibling('warm_session'))
 
 
+_CATALOG: dict = {}
+_CATALOG_LOADED = False
+
+
+def _models_dev_entry(model):
+    """models.dev record for a Vibe model id, looked up under Mistral's provider key.
+
+    Vibe's own model ids are Mistral's, so the catalogue entry is the same one
+    the direct API would use. Loaded once per process; a cold cache falls back
+    to one network fetch.
+    """
+    global _CATALOG, _CATALOG_LOADED
+    if not _CATALOG_LOADED:
+        _CATALOG_LOADED = True
+        try:
+            from agent.models_dev import fetch_models_dev
+            _CATALOG = fetch_models_dev(allow_network=False) or {}
+            if not _CATALOG:
+                _CATALOG = fetch_models_dev(allow_network=True) or {}
+        except Exception:
+            _CATALOG = {}
+    return ((_CATALOG.get('mistral') or {}).get('models') or {}).get(model) or {}
+
+
 def _live_models(timeout=20.0):
     """Ask a short-lived ACP session which models this account is offered.
 
@@ -94,6 +118,37 @@ class MistralACPProfile(ProviderProfile):
         except Exception:
             return None
         return [{'id': model_id, 'label': model_id, 'note': ''} for model_id in ids] or None
+
+    def get_model_context_length(self, model):
+        """Context window from models.dev, so compaction sizes the turn correctly."""
+        limit = _models_dev_entry(model).get('limit') or {}
+        context = limit.get('context')
+        return context if isinstance(context, int) and context > 0 else None
+
+    def get_max_tokens(self, model):
+        """Output cap from models.dev instead of the generic default."""
+        limit = _models_dev_entry(model).get('limit') or {}
+        output = limit.get('output')
+        return output if isinstance(output, int) and output > 0 else self.default_max_tokens
+
+    def implicit_max_output_tokens(self, *, model=None, base_url=''):
+        return self.get_max_tokens(model)
+
+    def get_usage_cost(self, model, usage):
+        """List-price estimate from models.dev — not the subscription charge."""
+        cost = _models_dev_entry(model).get('cost') or {}
+        if not cost:
+            return None
+        from decimal import Decimal
+
+        from agent.usage_pricing import CostResult
+        amount = (
+            Decimal(getattr(usage, 'input_tokens', 0) or 0) * Decimal(str(cost.get('input') or 0))
+            + Decimal(getattr(usage, 'output_tokens', 0) or 0) * Decimal(str(cost.get('output') or 0))
+            + Decimal(getattr(usage, 'cache_read_tokens', 0) or 0) * Decimal(str(cost.get('cache_read') or 0))
+        ) / Decimal(1_000_000)
+        return CostResult(amount_usd=amount, status='estimated', source='official_docs_snapshot',
+                          label='models.dev', pricing_version='models.dev')
 
 
 _profile = MistralACPProfile(
