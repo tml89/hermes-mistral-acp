@@ -2,6 +2,13 @@
 
 A community model provider that uses the local Mistral Vibe CLI over Agent Client Protocol (ACP). Hermes owns the conversation, structured tool calls, approvals, execution and streaming display. This is an independent integration, not endorsed by Mistral or Nous Research. It does not use the separate `mistral-vibe` HTTP plugin.
 
+> **Fork note (`tml89/hermes-mistral-acp`).** Two fixes on top of upstream 1.1.0:
+>
+> - **Thinking levels actually work.** Vibe 2.24.5 maps `low` to `reasoning_effort="none"`, which the Mistral API rejects with HTTP 400 ("not supported for this model"), and collapses `medium`/`high`/`max` to `"high"`. This fork maps them to the API's real values, so the levels differ: 818 / 1485 / 1856 reasoning characters for the same prompt at `low` / `medium` / `high`. `off` still reasons — the API has no off switch for these models.
+> - **The stall watchdog is configurable.** It was a hard 35 s, which killed real turns on reasoning models ("Mistral Vibe sent no completion progress for 35 seconds"). The default is now 120 s; override with `MISTRAL_ACP_IDLE_TIMEOUT` (seconds).
+>
+> Install with `hermes plugins install tml89/hermes-mistral-acp --enable`.
+
 ## Install
 
 Requires Hermes Agent **0.23.4 or newer**, `uv`, and **Mistral Vibe 2.24.5**. The release was tested on macOS. Install and sign in to Vibe first:

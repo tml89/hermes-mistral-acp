@@ -60,6 +60,15 @@ def main():
             VibeAcpAgent.set_config_option, ConfigWriteOpWire,
             SetSessionConfigOptionResponse, InvalidRequestError, OverridesLayer.NAME,
         )
+        # Vibe 2.24.5 maps thinking levels to values the Mistral API rejects or
+        # collapses: low -> "none" (HTTP 400 "not supported for this model"),
+        # medium/high/max -> "high". The API accepts low/medium/high, so map
+        # them straight through. "off" stays unset: the API has no off switch
+        # for these models, they reason regardless.
+        from vibe.core.llm.backend import mistral as _mistral_backend
+        _mistral_backend._THINKING_TO_REASONING_EFFORT.update(
+            {"low": "low", "medium": "medium", "high": "high", "max": "high"}
+        )
         install = runpy.run_path(str(Path(__file__).with_name("vibe_native_completion.py")))["install"]
         install(VibeAcpAgent)
     vibe_main()

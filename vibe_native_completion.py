@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import aclosing
 import json
+import os
 from time import perf_counter
 from uuid import uuid4
 from weakref import WeakValueDictionary
@@ -137,7 +138,11 @@ def install(agent_class):
                        max_tokens=params.get("maxTokens"), extra_headers=loop._get_extra_headers(provider),
                        metadata=metadata)
         started = perf_counter()
-        idle_seconds = 35.0  # Bound silent vendor retries; streamed progress has a fresh window.
+        # Bound silent vendor retries; streamed progress has a fresh window.
+        # 35 s was too tight for reasoning models that think before the first
+        # chunk: real turns died with "no completion progress for 35 seconds".
+        # Override with MISTRAL_ACP_IDLE_TIMEOUT (seconds).
+        idle_seconds = float(os.environ.get("MISTRAL_ACP_IDLE_TIMEOUT", "120"))
         try:
             if params.get("stream"):
                 result = None
