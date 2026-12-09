@@ -3,6 +3,7 @@ from contextvars import ContextVar
 import importlib.util
 from pathlib import Path
 import sys
+import threading
 
 from agent.acp_client import ACPClient
 from providers import register_provider
@@ -60,6 +61,24 @@ _native = _load_sibling('native_provider')
 _client = _native.client_class(VibeTransport, _STREAM, _load_sibling('live_stream'), _load_sibling('warm_session'))
 
 
+def _live_models(timeout=20.0):
+    """Ask a short-lived ACP session which models this account is offered.
+
+    Vibe's session/new carries the account's model picker in its configOptions;
+    reading it costs one process start and no inference request.
+    """
+    client = _client(acp_cwd=str(Path.cwd()))
+    try:
+        with client._session(timeout, allow_file_requests=False) as (session, _request):
+            option = VibeTransport._model_option(session)
+            return tuple(
+                item['value'] for item in option.get('options', [])
+                if isinstance(item, dict) and item.get('value') and not client.model_entry_disabled(item)
+            )
+    finally:
+        client.close()
+
+
 class MistralACPProfile(ProviderProfile):
     def create_client(self, **kwargs):
         # Always use this package's scoped launcher, not an inherited launcher
@@ -68,8 +87,16 @@ class MistralACPProfile(ProviderProfile):
             kwargs.pop(key, None)
         return _client(**kwargs)
 
+    def discover_models(self, **kwargs):
+        """The account's live model picker, read from a short ACP session."""
+        try:
+            ids = _live_models()
+        except Exception:
+            return None
+        return [{'id': model_id, 'label': model_id, 'note': ''} for model_id in ids] or None
 
-register_provider(MistralACPProfile(
+
+_profile = MistralACPProfile(
     name='mistral-acp',
     aliases=('vibe-acp', 'mistral-vibe-acp', 'mistral-acp-native'),
     api_mode='chat_completions',
@@ -89,4 +116,23 @@ register_provider(MistralACPProfile(
     model_aliases={'large': 'mistral-large-4', 'glm': 'zai-glm-5-3',
                    'glm-flash': 'zai-glm-5-3-flash', 'deepseek': 'deepseek-v4-1-flash-1017',
                    'ds': 'deepseek-v4-1-flash-1017'},
-))
+)
+register_provider(_profile)
+
+
+def _warm_static_models():
+    """Fill static_models in the background so the picker lists the account's models.
+
+    The picker reads static_models (else fallback_models) without waiting, so a
+    cold start still shows the curated list and the live one replaces it once
+    the probe returns.
+    """
+    try:
+        ids = _live_models()
+    except Exception:
+        return
+    if ids:
+        _profile.static_models = ids
+
+
+threading.Thread(target=_warm_static_models, daemon=True, name='mistral-acp-models').start()
