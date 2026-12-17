@@ -36,12 +36,31 @@ def file_result_for_model(raw):
     return json.dumps(result, ensure_ascii=False)
 
 
+def _image_attachment(part):
+    """Turn an OpenAI-style image_url part into Vibe's ImageAttachment."""
+    from vibe.core.types import ImageAttachment
+
+    url = ((part.get("image_url") or {}).get("url") or "").strip()
+    if not url.startswith("data:"):
+        raise ValueError("Only inline data: image URLs are supported by the Vibe backend")
+    header, _, data = url.partition(",")
+    mime = header[5:].split(";")[0].strip() or "image/png"
+    if not data:
+        raise ValueError("Empty inline image payload")
+    return ImageAttachment(
+        source={"kind": "inline", "data": data},
+        alias="image",
+        mime_type=mime,
+    )
+
+
 def prepare_messages(rows, message_type):
     messages = []
     tool_names = {}
     for row in rows:
         role = row["role"]
         content = row.get("content")
+        images = None
         if role == "assistant":
             for call in row.get("tool_calls") or ():
                 if isinstance(call, dict) and isinstance(call.get("id"), str):
@@ -49,14 +68,39 @@ def prepare_messages(rows, message_type):
         elif role == "tool" and tool_names.get(row.get("tool_call_id")) == "read_file":
             content = file_result_for_model(content)
         if isinstance(content, list):
-            if any(not isinstance(p, dict) or p.get("type") != "text" for p in content):
-                raise ValueError("Hermes native Vibe mode currently supports text messages only")
-            content = "\n".join(p["text"] for p in content)
+            texts = []
+            for part in content:
+                if not isinstance(part, dict):
+                    raise ValueError("Invalid message content")
+                kind = part.get("type")
+                if kind == "text":
+                    texts.append(part.get("text") or "")
+                elif kind == "image_url":
+                    images = images or []
+                    images.append(_image_attachment(part))
+                else:
+                    raise ValueError(f"Unsupported content part: {kind!r} in role {role!r}")
+            content = "\n".join(texts)
         if content is not None and not isinstance(content, str):
             raise ValueError("Invalid message content")
+        if images and role != "user":
+            # Vibe's ToolMessage/AssistantMessage cannot carry images. Keep the
+            # text in its own message and hand the pixels over as a user turn so
+            # the model still sees them instead of the request failing.
+            messages.append(message_type(
+                role="system" if role == "developer" else role,
+                content=content,
+                name=row.get("name"),
+                tool_call_id=row.get("tool_call_id"),
+                tool_calls=row.get("tool_calls"),
+                reasoning_content=row.get("reasoning_content") or row.get("reasoning"),
+            ))
+            messages.append(message_type(role="user", content="", images=images))
+            continue
         messages.append(message_type(
             role="system" if role == "developer" else role,
             content=content,
+            images=images,
             name=row.get("name"),
             tool_call_id=row.get("tool_call_id"),
             tool_calls=row.get("tool_calls"),

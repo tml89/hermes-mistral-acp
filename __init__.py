@@ -119,6 +119,20 @@ class MistralACPProfile(ProviderProfile):
             return None
         return [{'id': model_id, 'label': model_id, 'note': ''} for model_id in ids] or None
 
+    def fetch_models(self, *, api_key=None, base_url=None, timeout=8.0):
+        """Live catalog for the picker path.
+
+        ``_profile_live_catalog`` calls ``fetch_models`` (not ``discover_models``) for
+        ``auth_type="external_process"``; the base implementation would probe
+        ``process://mistral-vibe-native/models`` and always fail, leaving the picker on
+        ``fallback_models``. Delegate to the ACP session probe instead.
+        """
+        try:
+            ids = _live_models(timeout=max(float(timeout or 0), 20.0))
+        except Exception:
+            return None
+        return list(ids) or None
+
     def get_model_context_length(self, model):
         """Context window from models.dev, so compaction sizes the turn correctly."""
         limit = _models_dev_entry(model).get('limit') or {}
@@ -165,7 +179,7 @@ _profile = MistralACPProfile(
     process_args=_client.default_args,
     login_args=('--setup',),
     supports_health_check=False,
-    supports_vision=False,
+    supports_vision=True,
     supports_streaming=True,
     fallback_models=('mistral-large-4', 'zai-glm-5-3', 'zai-glm-5-3-flash', 'deepseek-v4-1-flash-1017'),
     model_aliases={'large': 'mistral-large-4', 'glm': 'zai-glm-5-3',
